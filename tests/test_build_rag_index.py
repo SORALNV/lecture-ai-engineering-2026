@@ -35,6 +35,8 @@ def test_built_index_can_be_searched(materials, monkeypatch):
     assert result["pages"] == 2  # 第5回の資料は検索対象に含めない
     assert all("章" in text and "ページ" in text for text in texts)
     monkeypatch.setattr(retrieval, "RAG_DB", database)
+    load_pages = retrieval.load_pages
+    monkeypatch.setattr(retrieval, "load_pages", lambda: load_pages(source))
     monkeypatch.setattr(retrieval, "embed_text", lambda *_: [1, 0])
     hits = retrieval.search("質問")
     assert [h["page_id"] for h in hits] == ["lec01-main-p001", "lec02-main-p001"]
@@ -54,3 +56,18 @@ def test_existing_index_survives_failed_rebuild(materials):
         build_index(source, database, rebuild=True, embedder=embed)
     assert database.read_bytes() == before
     assert not list(database.parent.glob(".rag-build-*"))
+
+
+@pytest.mark.parametrize(("hit_ids", "expected"), [
+    ([], []),
+    (["a2"], ["a2", "a1", "a3"]),
+    (["a2", "a3", "a2"], ["a2", "a3", "a1"]),
+    (["a1"], ["a1", "a2"]),
+])
+def test_with_adjacent_pages(hit_ids, expected):
+    pages = [{"page_id": f"{doc}{number}", "document_id": doc, "page": number,
+              "content": f"body {doc}{number}"}
+             for doc, number in [("a", 1), ("a", 2), ("a", 3), ("b", 0), ("b", 2)]]
+    by_id = {page["page_id"]: page for page in pages}
+    hits = [by_id[key] for key in hit_ids]
+    assert retrieval.with_adjacent_pages(hits, pages) == [by_id[key] for key in expected]
